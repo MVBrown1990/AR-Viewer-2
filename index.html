@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Animated Model Viewer</title>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+            background: #000;
+        }
+        #container {
+            width: 100%;
+            height: 100vh;
+        }
+        #ar-button {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 15px 30px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 25px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            z-index: 1000;
+            box-shadow: 0 4px 12px rgba(0,123,255,0.5);
+            transition: all 0.3s;
+        }
+        #ar-button:hover {
+            background: #0056b3;
+            transform: translateX(-50%) scale(1.05);
+        }
+        #ar-button:disabled {
+            background: #6c757d;
+            cursor: not-allowed;
+            transform: translateX(-50%) scale(1);
+        }
+        #info {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 12px 20px;
+            border-radius: 8px;
+            z-index: 999;
+            text-align: center;
+            max-width: 80%;
+        }
+        #instructions {
+            position: fixed;
+            top: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255,255,255,0.95);
+            color: #333;
+            padding: 15px 20px;
+            border-radius: 8px;
+            z-index: 998;
+            max-width: 80%;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            display: none;
+        }
+        #instructions.show {
+            display: block;
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #007bff;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <div class="loader"></div>
+        Loading 3D model...
+    </div>
+    <div id="instructions">
+        <strong>📱 AR Instructions:</strong><br>
+        1. Tap "Start AR" button below<br>
+        2. Move your phone to scan the surface<br>
+        3. Tap on the surface to place the model<br>
+        4. Animation will play automatically!
+    </div>
+    <div id="container"></div>
+    <button id="ar-button" disabled>Start AR</button>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+        let container;
+        let camera, scene, renderer;
+        let controller;
+        let model, mixer, animations;
+        let reticle;
+        let hitTestSource = null;
+        let hitTestSourceRequested = false;
+        let placedModels = [];
+
+        init();
+        animate();
+
+        function init() {
+            container = document.getElementById('container');
+
+            scene = new THREE.Scene();
+
+            camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
+
+            // Enhanced Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(1, 2, 1);
+            scene.add(directionalLight);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.xr.enabled = true;
+            renderer.outputColorSpace = THREE.SRGBColorSpace;
+            container.appendChild(renderer.domElement);
+
+            // Load the 3D model
+            const loader = new GLTFLoader();
+            
+            document.getElementById('info').innerHTML = '<div class="loader"></div>Loading your animated model...';
+            
+            // IMPORTANT: Make sure TEST4.glb is in the SAME FOLDER as this HTML file
+            loader.load(
+                './TEST4.glb',  // Changed to relative path
+                function (gltf) {
+                    console.log('Model loaded successfully!', gltf);
+                    model = gltf.scene;
+                    
+                    // Scale adjustment
+                    model.scale.set(0.5, 0.5, 0.5);
+                    
+                    // Setup animations
+                    if (gltf.animations && gltf.animations.length > 0) {
+                        mixer = new THREE.AnimationMixer(model);
+                        animations = gltf.animations;
+                        
+                        console.log('Found animations:', animations.map(a => a.name));
+                        
+                        // Play all animations on loop
+                        animations.forEach((clip) => {
+                            const action = mixer.clipAction(clip);
+                            action.play();
+                        });
+                        
+                        document.getElementById('info').innerHTML = 
+                            `✅ Model Ready!<br><small>${animations.length} animation(s) loaded</small>`;
+                    } else {
+                        document.getElementById('info').innerHTML = '✅ Model Ready!<br><small>No animations found</small>';
+                    }
+                    
+                    // Enable AR button
+                    document.getElementById('ar-button').disabled = false;
+                    document.getElementById('instructions').classList.add('show');
+                    
+                    // Hide instructions after 8 seconds
+                    setTimeout(() => {
+                        document.getElementById('instructions').classList.remove('show');
+                    }, 8000);
+                },
+                function (xhr) {
+                    if (xhr.lengthComputable) {
+                        const percent = Math.round((xhr.loaded / xhr.total) * 100);
+                        document.getElementById('info').innerHTML = 
+                            `<div class="loader"></div>Loading: ${percent}%`;
+                        console.log(`Loading: ${percent}%`);
+                    }
+                },
+                function (error) {
+                    console.error('Error loading model:', error);
+                    document.getElementById('info').innerHTML = 
+                        '❌ Error loading model<br><small>Make sure TEST4.glb is in the same folder!</small>';
+                    document.getElementById('info').style.background = 'rgba(220,53,69,0.9)';
+                }
+            );
+
+            // Create AR Button
+            const arButton = ARButton.createButton(renderer, {
+                requiredFeatures: ['hit-test'],
+                optionalFeatures: ['dom-overlay'],
+                domOverlay: { root: document.body }
+            });
+            
+            // Replace default button with our styled one
+            document.getElementById('ar-button').onclick = () => arButton.click();
+
+            // Reticle for placement indicator
+            const geometry = new THREE.RingGeometry(0.15, 0.2, 32).rotateX(-Math.PI / 2);
+            const material = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+            reticle = new THREE.Mesh(geometry, material);
+            reticle.matrixAutoUpdate = false;
+            reticle.visible = false;
+            scene.add(reticle);
+
+            // Controller for tap to place
+            controller = renderer.xr.getController(0);
+            controller.addEventListener('select', onSelect);
+            scene.add(controller);
+
+            // Session start/end handlers
+            renderer.xr.addEventListener('sessionstart', () => {
+                document.getElementById('info').innerHTML = '👆 Tap surface to place model';
+            });
+
+            renderer.xr.addEventListener('sessionend', () => {
+                hitTestSourceRequested = false;
+                hitTestSource = null;
+            });
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function onSelect() {
+            if (reticle.visible && model) {
+                const modelClone = model.clone();
+                modelClone.position.setFromMatrixPosition(reticle.matrix);
+                modelClone.rotation.y = Math.random() * Math.PI * 2;
+                scene.add(modelClone);
+                
+                // Create mixer for this placed instance
+                if (animations && animations.length > 0) {
+                    const instanceMixer = new THREE.AnimationMixer(modelClone);
+                    animations.forEach((clip) => {
+                        const action = instanceMixer.clipAction(clip);
+                        action.play();
+                    });
+                    modelClone.userData.mixer = instanceMixer;
+                }
+                
+                placedModels.push(modelClone);
+                
+                document.getElementById('info').innerHTML = 
+                    `✨ Model placed! (${placedModels.length})<br><small>Tap again to place more</small>`;
+                
+                setTimeout(() => {
+                    if (document.getElementById('info').innerHTML.includes('Model placed')) {
+                        document.getElementById('info').style.display = 'none';
+                    }
+                }, 2000);
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        const clock = new THREE.Clock();
+
+        function animate() {
+            renderer.setAnimationLoop(render);
+        }
+
+        function render(timestamp, frame) {
+            const delta = clock.getDelta();
+
+            if (frame) {
+                const referenceSpace = renderer.xr.getReferenceSpace();
+                const session = renderer.xr.getSession();
+
+                if (hitTestSourceRequested === false) {
+                    session.requestReferenceSpace('viewer').then((referenceSpace) => {
+                        session.requestHitTestSource({ space: referenceSpace }).then((source) => {
+                            hitTestSource = source;
+                        });
+                    });
+
+                    hitTestSourceRequested = true;
+                }
+
+                if (hitTestSource) {
+                    const hitTestResults = frame.getHitTestResults(hitTestSource);
+
+                    if (hitTestResults.length > 0) {
+                        const hit = hitTestResults[0];
+                        const pose = hit.getPose(referenceSpace);
+                        
+                        reticle.visible = true;
+                        reticle.matrix.fromArray(pose.transform.matrix);
+                    } else {
+                        reticle.visible = false;
+                    }
+                }
+            }
+
+            if (mixer) {
+                mixer.update(delta);
+            }
+
+            placedModels.forEach((placedModel) => {
+                if (placedModel.userData.mixer) {
+                    placedModel.userData.mixer.update(delta);
+                }
+            });
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
